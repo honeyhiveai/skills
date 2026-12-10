@@ -23,7 +23,7 @@ If you cannot confidently determine the host: **ask the user**. Do not default b
 
 ## Common failure modes
 
-- **401/403**: API key minted on a different deployment than the configured URL. Verify both came from the same workspace UI.
+- **404 (data plane key) or 401 (ingestion key)**: API key minted on a different deployment than the configured URL. Verify both came from the same workspace UI.
 - **Spans silently dropping**: SDK defaulted to multi-tenant because `server_url=` (Python) or `dataPlaneUrl:` (TS) was not passed. Always pass explicitly.
 - **TLS errors**: Self-host may use a custom CA — see [network-validation.md](network-validation.md) Step 3.
 - **OTel collector silently exporting to default**: The OTLP exporter `endpoint:` doesn't auto-read the user's deployment URL. Set it to `${env:HH_DATA_PLANE_URL}/opentelemetry/v1/traces` (or `${env:HH_API_URL}/...` for Python users) explicitly. This failure is silent — only caught with verbose exporter logging.

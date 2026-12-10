@@ -59,7 +59,7 @@ Decisions:
 | `existing_otel_provider = real:custom-mutating` | **Refuse dual-export.** A mutating SpanProcessor will rewrite gen_ai/openinference attributes — surface to the user before proceeding. See [`co-existence.md`](co-existence.md). |
 | `existing_otel_provider = real:<vendor>` (Datadog/New Relic) | Ask the user whether they want dual-export. If yes, follow [`co-existence.md`](co-existence.md) §2. If no, run HoneyHive's tracer independently (the SDK builds its own provider). |
 
-If `honeyhive` itself is missing from the manifest, install it explicitly: `pip install honeyhive`. Document the env vars (`HH_API_KEY`, `HH_API_URL`, `HH_PROJECT`) in the user's setup block so the install is reproducible.
+If `honeyhive` itself is missing from the manifest, install it explicitly: `pip install honeyhive`. Document the env vars (`HH_INGESTION_API_KEY`, `HH_API_URL`) in the user's setup block so the install is reproducible. The tracer reads `HH_INGESTION_API_KEY` from SDK 1.6.0 on. An older SDK ignores that variable without an error, so if the installed `honeyhive` is older than 1.6.0, tell the user.
 
 **Never bump the framework's version** to make instrumentation work. If the pinned version is incompatible with the chosen instrumentor, surface as a finding and let the user decide whether to upgrade.
 
@@ -134,7 +134,7 @@ Recommend (B) when the user has a GUID; recommend (A) when they don't and a stru
 
 Before declaring success, confirm:
 
-- `HoneyHiveTracer.init(...)` is called exactly once at process startup, with `api_key` + `project` from env vars (never literal). For dedicated/self-host, `server_url` set per [`dedicated-deployments.md`](../../honeyhive-cli/references/dedicated-deployments.md).
+- `HoneyHiveTracer.init(...)` is called exactly once at process startup, and the tracer reads the ingestion key from `HH_INGESTION_API_KEY` (never a literal). For dedicated/self-host, `server_url` set per [`dedicated-deployments.md`](../../honeyhive-cli/references/dedicated-deployments.md).
 - The chosen integration matches the framework's OTel story (Step 1):
   - OTel-native framework → no external instrumentor attached.
   - Non-OTel-native framework → exactly one instrumentor attached, family matches deps, `instrument(tracer_provider=tracer.provider)` called.

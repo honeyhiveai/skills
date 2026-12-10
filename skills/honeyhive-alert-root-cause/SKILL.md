@@ -6,7 +6,7 @@ description: >
   specific guardrails (hooks, evaluator changes, prompt additions) to prevent recurrence.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.3.0"
   homepage: https://docs.honeyhive.ai
 ---
 
@@ -14,7 +14,27 @@ metadata:
 
 When the user pastes a HoneyHive Discover URL, decode it and run a full investigation.
 
-**Prerequisites:** The HoneyHive CLI must be installed and authenticated. See [`../honeyhive-cli/SKILL.md`](../honeyhive-cli/SKILL.md) for install, discovery, and sanity-check instructions. Run the CLI sanity check before proceeding.
+**Prerequisites:** The HoneyHive CLI must be installed and authenticated. See [`../honeyhive-cli/SKILL.md`](../honeyhive-cli/SKILL.md) for install, discovery, and sanity-check instructions. Run the CLI sanity check before proceeding. This skill needs `HH_DATA_PLANE_API_KEY` and `HH_DATA_PLANE_URL`. The project ID comes from the pasted URL, or from `PROJECT_ID` for an older link that carries none. It needs no ingestion key.
+
+## HoneyHive keys and project
+
+This section is the same in every HoneyHive skill, because a skill is often installed without the others.
+
+Read these from the environment. Never write a key into a file.
+
+| Variable | What it holds | What uses it |
+|---|---|---|
+| `HH_DATA_PLANE_API_KEY` | A data plane API key | Every `honeyhive` command and HTTP call that reads or manages project data, and `evaluate()` |
+| `HH_INGESTION_API_KEY` | An ingestion API key | The user's application when it sends traces and events, `honeyhive` commands that send events or sessions, and `evaluate()` |
+| `PROJECT_ID` | The project's ID, under the name the HoneyHive docs use | `--project-id`, and the `/v1/projects/{project_id}/` path |
+| `HH_DATA_PLANE_URL` | The deployment URL for the CLI and the TypeScript client (`HH_API_URL` for the Python SDK) | Every call, to reach the right deployment |
+
+If one this skill needs is missing, stop and send the user to <https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites>. It lists what the data plane key needs and how to create both keys. A key's value is shown once, when the key is created, so it cannot be looked up later.
+
+- **Name the project on every call.** Pass `--project-id` on every `honeyhive` command that takes it, and use the `/v1/projects/{project_id}/...` path on every HTTP call that reads or manages data. A data plane key does not work without it.
+- **Which project.** When the request names a project, use that ID: a prompt that gives one, or a HoneyHive URL the user pasted (`/p/<project_id>/...`). Otherwise use `PROJECT_ID`.
+- **One project for writes and reads.** An ingestion key belongs to one project, and the application's traces go there, whatever project the reads name. The key does not show which project that is, so you cannot check it yourself. Before work that sends traces and then reads them back, ask the user to confirm that the ingestion key belongs to the project you will read. Work that only reads uses no ingestion key, so this rule does not apply to it.
+- **A 404 can mean the key.** A data plane key holds only the permissions chosen when it was created, and they cannot be changed afterward. A call the key does not permit returns 404. So does a key that is unknown, revoked, or expired, a wrong project ID, and a wrong URL. The response is the same in every case, so it does not say which one happened. When a call returns 404, tell the user which call failed, and stop, so they can check the key, the project ID, and the URL. Do not try other commands to get around it. Run the fewest commands the request needs.
 
 ## Reference Docs
 
@@ -76,12 +96,14 @@ Every event has root fields plus seven structured buckets:
 ```bash
 # Query sessions matching filters within the alert time window
 honeyhive events search \
+  --project-id "<PROJECT_ID>" \
   --filters '[{"field":"event_type","operator":"is","value":"session","type":"string"}]' \
   --date-range '{"start_time":"2025-06-01T00:00:00Z","end_time":"2025-06-02T00:00:00Z"}' \
   --limit 100 --page 1
 
 # Query child events for a specific session
 honeyhive events search \
+  --project-id "<PROJECT_ID>" \
   --filters '[{"field":"session_id","operator":"is","value":"<SESSION_ID>","type":"string"}]' \
   --date-range '{"start_time":"2025-06-01T00:00:00Z","end_time":"2025-06-02T00:00:00Z"}' \
   --limit 500 --page 1
@@ -92,8 +114,8 @@ Use `honeyhive events search --show-argument-schema filters` and `honeyhive even
 **API fallback** (when CLI is unavailable):
 
 ```
-POST /v1/events/search
-Authorization: Bearer $HH_API_KEY
+POST /v1/projects/{project_id}/events/search
+Authorization: Bearer $HH_DATA_PLANE_API_KEY
 Content-Type: application/json
 
 {
@@ -106,7 +128,7 @@ Content-Type: application/json
 }
 ```
 
-**Important:** `dateRange` is a **top-level field** with `start_time`/`end_time` (ISO 8601) — do NOT put dates inside the `filters` array. Project scoping comes from the bearer API key, not a body field.
+**Important:** `dateRange` is a **top-level field** with `start_time`/`end_time` (ISO 8601) — do NOT put dates inside the `filters` array. The project comes from the URL path, not a body field.
 
 Filter operators: `is`, `is not`, `contains`, `not contains`, `exists`, `not exists`, `greater than`, `less than`
 
@@ -120,6 +142,7 @@ Max limit per page: 1000.
 
 ```bash
 honeyhive events search \
+  --project-id "<PROJECT_ID>" \
   --filters '[{"field":"session_id","operator":"is","value":"<SESSION_ID>","type":"string"}]' \
   --date-range '{"start_time":"<ALERT_START>","end_time":"<ALERT_END>"}' \
   --limit 500 --page 1
@@ -131,39 +154,50 @@ honeyhive events search \
 GET /v1/sessions/{session_id}
 ```
 
-Returns the nested event tree with children. Note: this endpoint requires org-scoped auth and will 401 with a project-scoped bearer API key. Prefer the CLI or `POST /v1/events/search` with a `session_id` filter.
+Returns the nested event tree with children. Note: this endpoint does not take a data plane API key. Prefer the CLI or `POST /v1/projects/{project_id}/events/search` with a `session_id` filter.
 
 ## Decoding the URL
 
-Discover URLs look like: `/discover/new?config=<base64>`
+An alert's **Open in Discover** link carries the alert as plain query parameters:
 
-To decode:
+```
+/p/<project_id>/discover?source=sessions&measure=metrics.unsafe_command_severity&aggregation=avg&group_by=&range=custom&from=<ISO>&to=<ISO>&filters=<URL-encoded JSON>
+```
+
+The `<project_id>` in the path is the project the alert belongs to. Use it as the project ID on every call below.
+
+URL-decode the query string, then read these parameters. Discover omits a parameter that holds its default value, so treat a missing parameter as its default.
+
+| Parameter | Meaning | Default when missing |
+|-----------|---------|----------------------|
+| `source` | `sessions` (event_type `session`), `completions` (event_type `model`), or `events` (every type except `session`) | `events` |
+| `event_name` | Specific event name. Missing means every event name. | none |
+| `measure` | Field the alert monitors. `count` means request volume. | `count` |
+| `aggregation` | `count`, `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95`, or `p99` | `count` |
+| `from`, `to` | Alert time window (ISO 8601). `range` is `custom` when they are present. | none |
+| `filters` | JSON array of `{"field", "operator", "value", "type"}` filters | no filters |
+
+Ignore the chart display parameters, such as `chart_type`, `group_by`, and `bucket`.
+
+### Older link format
+
+Links from older HoneyHive versions look like `/discover/new?config=<base64>`. To decode one:
+
 ```bash
 echo '<base64 string>' | base64 -d | python3 -m json.tool
 ```
 
-The decoded config object has this shape:
-```json
-{
-  "type": "sessions | completions | events",
-  "eventName": "specific event name (omitted if generic)",
-  "filters": [{"field": "...", "value": "...", "operator": "...", "type": "..."}],
-  "metric": "field name being monitored",
-  "func": "avg | sum | count | min | max | median | percentile_90 | percentile_95 | percentile_99",
-  "dateRange": {"$gte": "ISO timestamp", "$lte": "ISO timestamp"},
-  "bucketing": "minute | hour | day | week"
-}
-```
+The decoded object has `type` (the source), `eventName`, `filters`, `metric` (the measure), `func` (the aggregation, with `percentile_90` for `p90` and so on), and `dateRange` (`$gte` and `$lte` give the time window).
 
 ## Deriving the Trigger Condition
 
-The Discover URL config may not include the threshold filter directly. Derive it from the config:
+The link does not carry the alert threshold, so the chart shows the aggregate over every event the alert evaluated. Links in the older format can include a threshold filter. Derive the condition from the decoded values:
 
-- **`metric`** is the field being monitored (e.g., `metrics.unsafe_command_severity`)
-- **`func`** is the aggregation (e.g., `avg`, `count`)
+- **Measure** is the field being monitored (e.g., `metrics.unsafe_command_severity`)
+- **Aggregation** is how the alert combined it (e.g., `avg`, `count`)
 - The alert triggered because this metric crossed a threshold
-- If the config already has a filter on the metric (common), use that filter directly
-- If not, add one: `{"field": "<metric>", "operator": "greater than", "value": 0, "type": "number"}`
+- To find the flagged sessions, use a filter on the measure if the link has one (a count alert on a field carries an `exists` filter on it)
+- If not, add one: `{"field": "<measure>", "operator": "greater than", "value": 0, "type": "number"}`
 
 ## Investigation Steps
 
@@ -176,18 +210,19 @@ After decoding:
    CLI-first:
    ```bash
    honeyhive events search \
+     --project-id "<PROJECT_ID>" \
      --filters '[{"field":"event_type","operator":"is","value":"session","type":"string"},{"field":"<metric>","operator":"greater than","value":"0","type":"number"}]' \
      --date-range '{"start_time":"<ALERT_START>","end_time":"<ALERT_END>"}' \
      --limit 100 --page 1
    ```
 
-   API fallback — `POST /v1/events/search` with:
+   API fallback — `POST /v1/projects/{project_id}/events/search` with:
    - `dateRange` as a **top-level field** with `start_time`/`end_time` (ISO 8601) — do NOT put dates in the filters array
    - Filter `type` must be one of: `string`, `number`, `boolean`, `datetime` (not `float` or `int`)
-   - Map config filters directly into the request filters, plus add `event_type: session`
+   - Map the decoded filters directly into the request filters, plus add `event_type: session`
 
 3. **For each flagged session**, fetch all child events using a `session_id` filter.
-   Do NOT use `GET /v1/sessions/<id>` — it requires org-scoped auth and will 401 with a project-scoped bearer API key.
+   Do NOT use `GET /v1/sessions/<id>` — it does not take a data plane API key.
    Set `limit: 500` to get the full event tree.
 
 4. **Walk the event tree** to identify the behavior that triggered the alert:

@@ -11,18 +11,21 @@ HoneyHive's official [Agent Skills](https://agentskills.io) — portable, versio
 
 ```sh
 # 1. honeyhive-cli — Homebrew (macOS, or Linux if you use Homebrew)
-brew tap honeyhiveai/tap
-brew install honeyhive
+brew install honeyhiveai/tap/honeyhive
 
 # …or Linux install script (downloads the release binary, verifies SHA256, installs to /usr/local/bin)
 # See https://github.com/honeyhiveai/honeyhive-cli for the latest install command.
 
 # 2. set credentials in your env
-export HH_API_KEY="<your-project-api-key>"
-export HH_API_URL="https://api.dp1.us.honeyhive.ai"   # multi-tenant default; dedicated/self-host customers have their own
+# To create the keys, see https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites
+export HH_DATA_PLANE_API_KEY="<your-data-plane-api-key>"
+export HH_INGESTION_API_KEY="<your-ingestion-api-key>"
+export PROJECT_ID="<your-project-id>"
+export HH_DATA_PLANE_URL="https://api.dp1.us.honeyhive.ai"   # multi-tenant default; dedicated/self-host customers have their own
+# A Python app on a dedicated or self-host deployment reads HH_API_URL or server_url=, not HH_DATA_PLANE_URL
 
-# 3. healthcheck — confirms HH_API_URL is reachable and HH_API_KEY is valid
-honeyhive events search --filters '[]' --limit 1
+# 3. healthcheck — confirms HH_DATA_PLANE_URL is reachable and the data plane key works for the project
+honeyhive events search --project-id "$PROJECT_ID" --filters '[]' --limit 1
 
 # 4. install HoneyHive skills
 npx skills add honeyhiveai/skills --skill '*'
