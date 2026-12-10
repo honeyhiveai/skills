@@ -10,7 +10,7 @@ description: >
   evaluator failure analysis.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   homepage: https://docs.honeyhive.ai
   feedback_url: https://github.com/honeyhiveai/skills/issues
 ---
@@ -18,6 +18,26 @@ metadata:
 # HoneyHive Improve
 
 Debug the failing part of the user's AI workflow with evidence first. Start from HoneyHive data when it exists, ask before mutating anything, propose the smallest evidence-backed fix, validate it, and stop.
+
+## HoneyHive keys and project
+
+This section is the same in every HoneyHive skill, because a skill is often installed without the others.
+
+Read these from the environment. Never write a key into a file.
+
+| Variable | What it holds | What uses it |
+|---|---|---|
+| `HH_DATA_PLANE_API_KEY` | A data plane API key | Every `honeyhive` command and HTTP call that reads or manages project data, and `evaluate()` |
+| `HH_INGESTION_API_KEY` | An ingestion API key | The user's application when it sends traces and events, `honeyhive` commands that send events or sessions, and `evaluate()` |
+| `PROJECT_ID` | The project's ID, under the name the HoneyHive docs use | `--project-id`, and the `/v1/projects/{project_id}/` path |
+| `HH_DATA_PLANE_URL` | The deployment URL for the CLI and the TypeScript client (`HH_API_URL` for the Python SDK) | Every call, to reach the right deployment |
+
+If one this skill needs is missing, stop and send the user to <https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites>. It lists what the data plane key needs and how to create both keys. A key's value is shown once, when the key is created, so it cannot be looked up later.
+
+- **Name the project on every call.** Pass `--project-id` on every `honeyhive` command that takes it, and use the `/v1/projects/{project_id}/...` path on every HTTP call that reads or manages data. A data plane key does not work without it.
+- **Which project.** When the request names a project, use that ID: a prompt that gives one, or a HoneyHive URL the user pasted (`/p/<project_id>/...`). Otherwise use `PROJECT_ID`.
+- **One project for writes and reads.** An ingestion key belongs to one project, and the application's traces go there, whatever project the reads name. The key does not show which project that is, so you cannot check it yourself. Before work that sends traces and then reads them back, ask the user to confirm that the ingestion key belongs to the project you will read. Work that only reads uses no ingestion key, so this rule does not apply to it.
+- **A 404 can mean the key.** A data plane key holds only the permissions chosen when it was created, and they cannot be changed afterward. A call the key does not permit returns 404. So does a key that is unknown, revoked, or expired, a wrong project ID, and a wrong URL. The response is the same in every case, so it does not say which one happened. When a call returns 404, tell the user which call failed, and stop, so they can check the key, the project ID, and the URL. Do not try other commands to get around it. Run the fewest commands the request needs.
 
 ## Phase 0 - Ask Before Acting
 
@@ -40,7 +60,7 @@ Run discovery before proposing changes.
 
 1. **Find the exact workflow.** Identify the agent, service, route, job, notebook, script, or repo subtree involved. In a monorepo, scope all later work to the smallest relevant subtree.
 2. **Detect HoneyHive versions and state.** Check manifests, lockfiles, and installed tooling for the HoneyHive SDK, CLI, tracer or instrumentor versions, plus any relevant framework version that could affect the failure mode. Also detect existing tracing setup, evaluators, prior experiment runs, datasets, and any alerting or regression workflow already in place.
-3. **Check the CLI surface before relying on it.** Use `honeyhive --help` and namespace help before using commands. Prefer the CLI for HoneyHive resource operations whenever the needed command exists.
+3. **Check the CLI surface before relying on it.** Use `honeyhive --help` and namespace help before using commands. Prefer the CLI for HoneyHive resource operations whenever the needed command exists. Its reads need `HH_DATA_PLANE_API_KEY` and a project ID (see [HoneyHive keys and project](#honeyhive-keys-and-project)). Investigating needs no ingestion key.
 4. **Gather the smallest useful evidence set.** Start from one concrete failing example when possible: a failing session, event, run, evaluator result, user complaint tied to a time window, or one bad output from tests or logs.
 5. **Keep discovery read-only.** Do not edit code. Do not create or modify datasets, datapoints, metrics/evaluators, runs, or alerts yet.
 
@@ -166,7 +186,7 @@ Investigation Summary
 
 ## HoneyHive UI URL patterns
 
-When linking to HoneyHive resources in output or documentation, use these URL patterns. The base is `https://app.us.honeyhive.ai` (or the customer's dedicated app host). `{project_id}` is the project's scope ID (available via `honeyhive experiments get-run` → `.evaluation.scope_id`).
+When linking to HoneyHive resources in output or documentation, use these URL patterns. The base is `https://app.us.honeyhive.ai` (or the customer's dedicated app host). `{project_id}` is the project ID the calls used (see [HoneyHive keys and project](#honeyhive-keys-and-project)).
 
 | Resource | URL pattern |
 |----------|-------------|

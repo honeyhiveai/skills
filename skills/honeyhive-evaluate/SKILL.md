@@ -9,7 +9,7 @@ description: >
   runs", `honeyhive experiments`, `honeyhive datasets`, or `evaluate()`.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   homepage: https://docs.honeyhive.ai
 ---
 
@@ -18,6 +18,26 @@ metadata:
 Set up the smallest useful HoneyHive experiment for the user's AI workflow: identify the target, shape or reuse a dataset, choose a compact evaluator set, run the experiment, and verify the results can be compared.
 
 For relevant v2 documentation links, see [references/v2-docs.md](references/v2-docs.md).
+
+## HoneyHive keys and project
+
+This section is the same in every HoneyHive skill, because a skill is often installed without the others.
+
+Read these from the environment. Never write a key into a file.
+
+| Variable | What it holds | What uses it |
+|---|---|---|
+| `HH_DATA_PLANE_API_KEY` | A data plane API key | Every `honeyhive` command and HTTP call that reads or manages project data, and `evaluate()` |
+| `HH_INGESTION_API_KEY` | An ingestion API key | The user's application when it sends traces and events, `honeyhive` commands that send events or sessions, and `evaluate()` |
+| `PROJECT_ID` | The project's ID, under the name the HoneyHive docs use | `--project-id`, and the `/v1/projects/{project_id}/` path |
+| `HH_DATA_PLANE_URL` | The deployment URL for the CLI and the TypeScript client (`HH_API_URL` for the Python SDK) | Every call, to reach the right deployment |
+
+If one this skill needs is missing, stop and send the user to <https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites>. It lists what the data plane key needs and how to create both keys. A key's value is shown once, when the key is created, so it cannot be looked up later.
+
+- **Name the project on every call.** Pass `--project-id` on every `honeyhive` command that takes it, and use the `/v1/projects/{project_id}/...` path on every HTTP call that reads or manages data. A data plane key does not work without it.
+- **Which project.** When the request names a project, use that ID: a prompt that gives one, or a HoneyHive URL the user pasted (`/p/<project_id>/...`). Otherwise use `PROJECT_ID`.
+- **One project for writes and reads.** An ingestion key belongs to one project, and the application's traces go there, whatever project the reads name. The key does not show which project that is, so you cannot check it yourself. Before work that sends traces and then reads them back, ask the user to confirm that the ingestion key belongs to the project you will read. Work that only reads uses no ingestion key, so this rule does not apply to it.
+- **A 404 can mean the key.** A data plane key holds only the permissions chosen when it was created, and they cannot be changed afterward. A call the key does not permit returns 404. So does a key that is unknown, revoked, or expired, a wrong project ID, and a wrong URL. The response is the same in every case, so it does not say which one happened. When a call returns 404, tell the user which call failed, and stop, so they can check the key, the project ID, and the URL. Do not try other commands to get around it. Run the fewest commands the request needs.
 
 ## Phase 0 - Ask Before Acting
 
@@ -28,7 +48,7 @@ Clarify:
 - **Target:** Which agent, function, route, notebook, or job should be evaluated? In a monorepo, identify the exact subtree before proceeding.
 - **Evaluation goal:** What regression or quality question should the experiment answer (accuracy, groundedness, tool-use success, safety, latency, cost, formatting, etc.)?
 - **Mode:** Is this an offline batch experiment, online production evaluation, or a comparison between two existing runs?
-- **HoneyHive state:** Does the user have `HH_API_KEY` set? Do they need a deployment URL set for a dedicated or self-hosted deployment (`HH_DATA_PLANE_URL` for TS/CLI users, `HH_API_URL` for Python)? Only ask about an explicit project override if the user wants a non-default project target or label.
+- **HoneyHive state:** Does the user have `HH_DATA_PLANE_API_KEY`, `HH_INGESTION_API_KEY`, and `PROJECT_ID` set? Do they need a deployment URL set for a dedicated or self-hosted deployment (`HH_DATA_PLANE_URL` for TS/CLI users, `HH_API_URL` for Python)?
 - **Resources:** Should the skill reuse existing datasets/evaluators/runs, or is it allowed to create new ones?
 - **Edit tolerance:** Is the user okay with code changes, dependency changes, and local commands, or do they only want a plan?
 
@@ -52,12 +72,12 @@ Pick the smallest path that answers the user's evaluation question.
 
 - **Not instrumented yet:** You can still propose an offline experiment around the intended target workflow and a dataset, even if the agent is only partially built. Explain that trace-rich debugging and production-event datasets may require `honeyhive-instrument` first. Do not force instrumentation unless the user agrees.
 - **Already instrumented:** Reuse the existing tracing/session/event conventions. Do not add duplicate tracer or client setup.
-- **Existing HoneyHive dataset:** Verify it with `honeyhive datasets list` and inspect datapoints with `honeyhive datapoints list` / `get` where useful. Reuse it if the shape matches the target function.
+- **Existing HoneyHive dataset:** Verify it with `honeyhive datasets list --project-id "$PROJECT_ID"` and inspect datapoints with `honeyhive datapoints list --project-id "$PROJECT_ID"` / `get` where useful. Reuse it if the shape matches the target function.
 - **No dataset:** Propose a tiny seed dataset from existing examples, fixtures, logs, traces, or user-provided cases. Keep the first dataset small enough to review.
 - **Evaluation-first, partially built workflow:** Define the intended behavior and success criteria first, then create a seed dataset that describes that target behavior. Do not assume traces or production events already exist.
-- **Python target:** Use the Python SDK's experiment APIs (for example `evaluate()`) inside the user's evaluation harness. Use the HoneyHive CLI for HoneyHive resource CRUD and verification.
+- **Python target:** Use the Python SDK's experiment APIs (for example `evaluate()`) inside the user's evaluation harness. Pass `project_id` to `evaluate()`, which then needs both keys. The data plane key creates, updates, and reads the run, and reads the dataset when one is named. If the key cannot update or read the run, the failure comes after the function has run on every datapoint, so tell the user what the key has to allow before a long run. Without `project_id`, `evaluate()` cannot use the data plane key. `project_id` needs `honeyhive` 1.9.0 or later, and an older SDK raises `TypeError`, so tell the user. The ingestion key must belong to that project. With a key from another project the run completes with no events. Use the HoneyHive CLI for HoneyHive resource CRUD and verification.
 - **TypeScript or non-Python target:** Prefer the HoneyHive CLI for terminal or agent-driven HoneyHive resource workflows when it exposes the needed operation. The TypeScript SDK (`@honeyhive/api-client`) and generated OpenAPI clients are also valid documented options for non-Python codebases. Build the smallest local harness that calls the target workflow and records or links results. Do not pretend Python-only helpers exist in TypeScript.
-- **CLI availability:** If `honeyhive` is not installed, ask the user to install via `brew tap honeyhiveai/tap && brew install honeyhive`, or fall back to a non-CLI path.
+- **CLI availability:** If `honeyhive` is not installed, ask the user to install via `brew install honeyhiveai/tap/honeyhive`, or fall back to a non-CLI path.
 
 ## Phase 3 - Plan and Wait
 
@@ -117,7 +137,7 @@ For CLI install, discovery, and schema introspection, see [honeyhive-cli](../hon
 
 ## HoneyHive UI URL patterns
 
-When linking to HoneyHive resources in output or documentation, use these URL patterns. The base is `https://app.us.honeyhive.ai` (or the customer's dedicated app host). `{project_id}` is the project's scope ID (available via `honeyhive experiments get-run` → `.evaluation.scope_id`).
+When linking to HoneyHive resources in output or documentation, use these URL patterns. The base is `https://app.us.honeyhive.ai` (or the customer's dedicated app host). `{project_id}` is the project ID the calls used (see [HoneyHive keys and project](#honeyhive-keys-and-project)).
 
 | Resource | URL pattern |
 |----------|-------------|
@@ -131,6 +151,6 @@ When linking to HoneyHive resources in output or documentation, use these URL pa
 - **Evaluators may be called metrics.** Product language says "evaluators"; API and CLI surfaces may still say `metrics`. Bridge the naming for the user.
 - **No metric sprawl.** Too many small metrics make an event hard to understand. Prefer a compact set.
 - **No hidden resource creation.** Do not create datasets, datapoints, metrics, runs, or alerts until the user approves the plan.
-- **No secret writes.** Read `HH_API_KEY` and any relevant environment settings such as the deployment URL (`HH_DATA_PLANE_URL` for TS/CLI, `HH_API_URL` for Python) from the environment or ask the user to set them. Only ask for an explicit project override when the user needs one. Never write API keys to source files.
+- **No secret writes.** Read `HH_DATA_PLANE_API_KEY`, `HH_INGESTION_API_KEY`, `PROJECT_ID`, and any relevant environment settings such as the deployment URL (`HH_DATA_PLANE_URL` for TS/CLI, `HH_API_URL` for Python) from the environment or ask the user to set them. Never write API keys to source files.
 - **No forced instrumentation.** If the app is not instrumented, explain the tradeoff and offer an offline path or a handoff to `honeyhive-instrument`.
 - **No version upgrades by default.** If the installed SDK or CLI is incompatible, surface the issue and ask before upgrading.

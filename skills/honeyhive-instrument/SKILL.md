@@ -11,7 +11,7 @@ description: >
   `OpenInference`/`Traceloop` instrumentors targeting HoneyHive.
 license: MIT
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
   homepage: https://docs.honeyhive.ai
   feedback_url: https://github.com/honeyhiveai/skills/issues
 ---
@@ -21,6 +21,26 @@ metadata:
 Wire HoneyHive tracing into a user's application with a small, surgical edit set: initialize the tracer, attach an instrumentor for their LLM/agent framework, and verify spans flush and the trace is visible in HoneyHive.
 
 > **You are an instrumentation surgeon, not a rewriter.** The user has working code. Add tracing in the smallest number of edits possible. Never refactor unrelated code, never change framework versions, never strip features.
+
+## HoneyHive keys and project
+
+This section is the same in every HoneyHive skill, because a skill is often installed without the others.
+
+Read these from the environment. Never write a key into a file.
+
+| Variable | What it holds | What uses it |
+|---|---|---|
+| `HH_DATA_PLANE_API_KEY` | A data plane API key | Every `honeyhive` command and HTTP call that reads or manages project data, and `evaluate()` |
+| `HH_INGESTION_API_KEY` | An ingestion API key | The user's application when it sends traces and events, `honeyhive` commands that send events or sessions, and `evaluate()` |
+| `PROJECT_ID` | The project's ID, under the name the HoneyHive docs use | `--project-id`, and the `/v1/projects/{project_id}/` path |
+| `HH_DATA_PLANE_URL` | The deployment URL for the CLI and the TypeScript client (`HH_API_URL` for the Python SDK) | Every call, to reach the right deployment |
+
+If one this skill needs is missing, stop and send the user to <https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites>. It lists what the data plane key needs and how to create both keys. A key's value is shown once, when the key is created, so it cannot be looked up later.
+
+- **Name the project on every call.** Pass `--project-id` on every `honeyhive` command that takes it, and use the `/v1/projects/{project_id}/...` path on every HTTP call that reads or manages data. A data plane key does not work without it.
+- **Which project.** When the request names a project, use that ID: a prompt that gives one, or a HoneyHive URL the user pasted (`/p/<project_id>/...`). Otherwise use `PROJECT_ID`.
+- **One project for writes and reads.** An ingestion key belongs to one project, and the application's traces go there, whatever project the reads name. The key does not show which project that is, so you cannot check it yourself. Before work that sends traces and then reads them back, ask the user to confirm that the ingestion key belongs to the project you will read. Work that only reads uses no ingestion key, so this rule does not apply to it.
+- **A 404 can mean the key.** A data plane key holds only the permissions chosen when it was created, and they cannot be changed afterward. A call the key does not permit returns 404. So does a key that is unknown, revoked, or expired, a wrong project ID, and a wrong URL. The response is the same in every case, so it does not say which one happened. When a call returns 404, tell the user which call failed, and stop, so they can check the key, the project ID, and the URL. Do not try other commands to get around it. Run the fewest commands the request needs.
 
 ## Three phases only
 
@@ -40,11 +60,12 @@ Validation is deterministic discovery. Run checks in order; stop on failure. Onl
 
 Load and follow [references/network-validation.md](../honeyhive-cli/references/network-validation.md).
 
-Run the reachability check:
+This skill needs both keys. `HH_INGESTION_API_KEY` must be in the environment, because the application sends its traces with it. `HH_DATA_PLANE_API_KEY` must be there too, with `PROJECT_ID` unless the request names its project, because the probe in network-validation.md and Phase 3 both read with it. If one is missing, stop and send the user to the docs page in [HoneyHive keys and project](#honeyhive-keys-and-project). The probe in network-validation.md proves the data plane key works for the project. Nothing in this step exercises the ingestion key, which is first used by the Phase 3 smoke run.
+
+Run the reachability check. It sends no key:
 
 ```bash
 curl -sS -o /dev/null -w "HTTP %{http_code}\n" \
-  -H "Authorization: Bearer $HH_API_KEY" \
   "${HH_DATA_PLANE_URL:-$HH_API_URL}/healthcheck"
 ```
 
@@ -52,9 +73,7 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" \
 
 | HTTP code | Cause | Recovery |
 |-----------|-------|----------|
-| 200 | Valid | Proceed |
-| 401 | Key invalid for this deployment | Redirect user to project settings: https://app.us.honeyhive.ai/settings/project/keys |
-| 403 | Key lacks project scope | Redirect user to project settings: https://app.us.honeyhive.ai/settings/project/keys |
+| 200 | Reachable | Proceed |
 | 404 | Wrong URL | Verify the deployment URL (`HH_DATA_PLANE_URL` for TS/CLI, `HH_API_URL` for Python), no trailing slash |
 | 000 | Egress blocked | Surface URL + port to network team |
 
@@ -112,25 +131,41 @@ Run the user's main entry-point with a one-line dummy prompt (if env vars are se
 
 ### Step 3.2 — Mechanical trace check
 
-Query for events using the events search endpoint:
+Query for events with the HoneyHive CLI. When the request names a project, use that ID in place of `$PROJECT_ID` in these commands:
 
 ```bash
-curl -s -X POST "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/events/search" \
-  -H "Authorization: Bearer $HH_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"project": "<project-name>", "filters": [{"field": "event_type", "operator": "is", "value": "session", "type": "string"}], "limit": 5}'
+honeyhive events search \
+  --project-id "$PROJECT_ID" \
+  --filters '[{"field":"event_type","operator":"is","value":"session","type":"string"}]' \
+  --limit 5
 ```
 
 Find the most recent session, then search for its child events:
 
 ```bash
-curl -s -X POST "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/events/search" \
-  -H "Authorization: Bearer $HH_API_KEY" \
+honeyhive events search \
+  --project-id "$PROJECT_ID" \
+  --filters '[{"field":"session_id","operator":"is","value":"<session-id>","type":"string"}]' \
+  --limit 50
+```
+
+If the CLI is not installed, send the same two searches with curl:
+
+```bash
+curl -s -X POST "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/projects/$PROJECT_ID/events/search" \
+  -H "Authorization: Bearer $HH_DATA_PLANE_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"project": "<project-name>", "filters": [{"field": "session_id", "operator": "is", "value": "<session-id>", "type": "string"}], "limit": 50}'
+  -d '{"filters": [{"field": "event_type", "operator": "is", "value": "session", "type": "string"}], "limit": 5}'
+
+curl -s -X POST "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/projects/$PROJECT_ID/events/search" \
+  -H "Authorization: Bearer $HH_DATA_PLANE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"filters": [{"field": "session_id", "operator": "is", "value": "<session-id>", "type": "string"}], "limit": 50}'
 ```
 
 Verify: at least one event exists, and at least one has `event_type: "model"` (LLM span). If the smoke run exits cleanly but zero events or no model events are visible, do not guess at code changes first. Consult <https://docs.honeyhive.ai/v2/introduction/troubleshooting>, then inspect env vars, dependency installation, exporter output, and shutdown behavior as applicable. Only return to Phase 2 after those checks point to instrumentation placement or instrumentor choice.
+
+Zero events can also be a key problem, so rule these out before changing code. A rejected ingestion key gets a 401 at the application's exporter, which the exporter output shows. An ingestion key that belongs to another project sends the trace to that project, while the search above reads the project named by `--project-id`.
 
 ### Step 3.3 — Grade against success criteria
 

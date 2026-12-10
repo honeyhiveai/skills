@@ -6,30 +6,31 @@ This reference covers the **curl fallback** for when the HoneyHive CLI is not in
 
 ## Environment variables
 
-- `HH_API_KEY` — project-scoped API key. **Must come from an env var, never a literal in code.**
+- `HH_DATA_PLANE_API_KEY`: a data plane API key. **Must come from an env var, never a literal in code.**
+- `PROJECT_ID`: the ID of the project the key reads. Use the project ID that comes with the request when there is one.
 - `HH_DATA_PLANE_URL` — deployment host. Multi-tenant default: `https://api.dp1.us.honeyhive.ai`; dedicated and self-host customers have their own. See [`dedicated-deployments.md`](dedicated-deployments.md).
 
-If either is missing, direct the user to https://app.us.honeyhive.ai/settings/project/keys.
+If one is missing, direct the user to https://docs.honeyhive.ai/v2/introduction/ai-coding-agents#set-up-runtime-prerequisites.
 
 ## Curl reachability check (fallback when CLI is not installed)
 
 ```bash
 curl -sS -o /dev/null -w "HTTP %{http_code}\n" \
   -X POST \
-  -H "Authorization: Bearer $HH_API_KEY" \
+  -H "Authorization: Bearer $HH_DATA_PLANE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"filters":[],"limit":1,"page":1}' \
-  "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/events/search"
+  "${HH_DATA_PLANE_URL:-$HH_API_URL}/v1/projects/$PROJECT_ID/events/search"
 ```
+
+When the request names a project, put that ID in the URL in place of `$PROJECT_ID`. An empty project ID returns 404.
 
 Interpretation:
 
 | Result | Meaning | Action |
 |---|---|---|
-| `HTTP 200` | URL reachable, key valid | Proceed to Phase 0 runtime validation |
-| `HTTP 401` | URL reachable, key invalid for this deployment | Stop — the key was minted for a different workspace, or it was revoked. Ask the user to confirm key + URL came from the same deployment UI |
-| `HTTP 403` | URL reachable, key lacks scope | Stop — confirm the key is project-scoped, not personal-access |
-| `HTTP 404` | Wrong URL path or wrong host | Stop — verify `HH_DATA_PLANE_URL` is correct (no trailing slash, correct subdomain) |
+| `HTTP 200` | URL reachable, key valid for this project | Proceed to Phase 0 runtime validation |
+| `HTTP 404` | One of four things. The key is unknown, revoked, expired, or not a data plane key. The key's permissions or its scope do not cover this call. `PROJECT_ID` is wrong. The URL path or host is wrong. The response is the same in all four cases | Stop. Tell the user the probe returned 404, and ask them to check the key, the project ID, and `HH_DATA_PLANE_URL` (no trailing slash, correct subdomain) |
 | `HTTP 000` / connection error | Egress blocked, DNS failure, or wrong host entirely | Stop — surface to the user; their network team may need to allow `:443` outbound to the host |
 | `curl: (60)` SSL cert error | Self-host using a custom CA | See TLS cert chain section below |
 
@@ -66,8 +67,8 @@ Do not silently proceed with TLS verification disabled — surface as a finding 
 
 ## Common failures (and how to read them)
 
-- **401 with HH_DATA_PLANE_URL pointing at a dedicated tenant but key minted on multi-tenant** (or vice versa). Most common cause of "I copied the snippet from docs and it doesn't work" for dedicated customers. Confirm key + URL came from the same UI.
-- **`curl` returns 200 but instrumentation later silently drops spans.** Likely a *different* env var setup at runtime than the one you tested with — check the user's process actually receives `HH_API_KEY` (e.g., docker-compose `env_file:`, k8s `envFrom:`, systemd `EnvironmentFile`). The validation curl ran in the user's shell; the app may run in a different env.
-- **403 on a key that "used to work."** Either the key was rotated and the old one is revoked, or the user's API-key role was downgraded.
+- **404 with HH_DATA_PLANE_URL pointing at a dedicated tenant but key minted on multi-tenant** (or vice versa). Most common cause of "I copied the snippet from docs and it doesn't work" for dedicated customers. Confirm key + URL came from the same UI.
+- **`curl` returns 200 but instrumentation later silently drops spans.** Likely a *different* env var setup at runtime than the one you tested with — check the user's process actually receives `HH_INGESTION_API_KEY` (e.g., docker-compose `env_file:`, k8s `envFrom:`, systemd `EnvironmentFile`). The validation curl ran in the user's shell; the app may run in a different env.
+- **404 on a key that "used to work."** The key was revoked, or it expired. A data plane key expires on the date chosen when it was created.
 - **Connection error from inside a container/k8s pod but not from the user's laptop.** Egress policy blocks outbound `:443` to the HoneyHive host. Surface the URL + port to the user's network team; the skill can't fix this.
 

@@ -16,7 +16,7 @@ Assumes [`network-validation.md`](../../honeyhive-cli/references/network-validat
 | | Value |
 |---|---|
 | **OTLP HTTP endpoint** | `https://api.dp1.us.honeyhive.ai/opentelemetry/v1/traces` (dedicated / self-host customers use their own per-tenant host — see [`dedicated-deployments.md`](../../honeyhive-cli/references/dedicated-deployments.md)) |
-| **Auth header** | `Authorization: Bearer <PROJECT API KEY>` — keys are scoped to a single project; no per-span project routing needed |
+| **Auth header** | `Authorization: Bearer <INGESTION API KEY>` — keys are scoped to a single project; no per-span project routing needed |
 | **Session correlation** | Set baggage attributes (`honeyhive.session_id`, optionally `honeyhive.session_name`) at the session boundary, OR run a small custom `SpanProcessor` that stamps them at export time |
 
 ## Step 0 — Translate runtime-validation findings into a setup plan
@@ -45,7 +45,7 @@ OTel SDK packages the user already has installed determine which of the language
 
 Initialize the user's OTel SDK at app startup, before any traced code runs. Register:
 
-- An OTLP HTTP exporter pointing at HoneyHive's collector with the `Authorization: Bearer <project key>` header.
+- An OTLP HTTP exporter pointing at HoneyHive's collector with the `Authorization: Bearer <ingestion key>` header.
 - A `BatchSpanProcessor` wrapping that exporter (almost always — synchronous exporters belong only in tests).
 - *Either* a small custom `SpanProcessor` that stamps `honeyhive.*` attributes (the [span-processor pattern](#span-processor-pattern) below), *or* nothing extra if you're going to set baggage at the session boundary instead (Step 2).
 
@@ -137,7 +137,7 @@ If the user has a propagated correlation id already, the custom span processor i
 Before declaring success, confirm:
 
 - OTel SDK init runs once at app startup; the OTLP exporter targets the right HoneyHive host (multi-tenant default `api.dp1.us.honeyhive.ai`, or the dedicated/self-host URL per [`dedicated-deployments.md`](../../honeyhive-cli/references/dedicated-deployments.md)).
-- Authentication header uses the project API key from an env var (never a literal).
+- Authentication header uses the ingestion API key from an env var (never a literal).
 - Session-boundary stamping is wired (Step 2) — either baggage at the boundary or a custom span processor reading a joining attribute.
 - Key processing steps are wrapped as spans with appropriate semconv attributes (Step 3).
 - For multi-service apps: either propagators are set up globally (Approach A) or every service's span processor is reading the same propagated GUID (Approach B).
@@ -148,5 +148,5 @@ Before declaring success, confirm:
 
 - **Spans return 200 but never appear in the UI.** `honeyhive.session_id` resolved (directly or via the fallback chain) but `honeyhive.session_auto_create` is missing — HoneyHive has no signal to create a session from. Make sure the span processor is stamping `auto_create=true` on every span (or call `POST /session/start` separately).
 - **Each span shows up as its own session.** Different `session_id` values across spans the user expected to group together. Check the joining-attribute key — is it actually present and stable across the calls you expect to group? Log the joining value from inside the processor for one run to confirm.
-- **401 Unauthorized.** Missing `Bearer ` prefix, empty key env var, or the key was revoked. Use a project API key — the OTLP endpoint requires project scope.
+- **401 Unauthorized.** Missing `Bearer ` prefix, empty key env var, or the key was revoked. Use an ingestion API key — the OTLP endpoint requires project scope.
 - **TLS errors against the deployment host.** Self-host certs may need a custom CA bundle; verify with `curl -v` before declaring success.
